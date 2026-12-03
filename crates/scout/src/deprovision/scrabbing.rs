@@ -65,6 +65,7 @@ static NVME_CLI_PROG: &str = "/usr/sbin/nvme";
 static HDPARM_CLI_PROG: &str = "/usr/sbin/hdparm";
 static SG_SANITIZE_CLI_PROG: &str = "/usr/bin/sg_sanitize";
 static DD_CLI_PROG: &str = "/usr/bin/dd";
+static BLKDISCARD_CLI_PROG: &str = "/usr/sbin/blkdiscard";
 static LENOVO_NVMI_CLI_PROG_CANDIDATES: [&str; 4] = [
     "/opt/forge/bin/mnv_cli",
     "/opt/forge/mnv_cli",
@@ -83,6 +84,7 @@ lazy_static::lazy_static! {
     static ref NVME_NS_RE: Regex = Regex::new(r".*:(0x[0-9]+)").unwrap();
     static ref NVME_NSID_RE: Regex = Regex::new(r".*nsid:([0-9]+)").unwrap();
     static ref NVME_DEV_RE: Regex = Regex::new(r"/dev/nvme[0-9]+$").unwrap();
+    static ref NVME_NS_DEV_RE: Regex = Regex::new(r"^nvme([0-9]+)(?:c[0-9]+)?n([0-9]+)$").unwrap();
     static ref SD_DEV_RE: Regex = Regex::new(r"/dev/sd[a-z]+$").unwrap();
 }
 
@@ -342,7 +344,16 @@ async fn clean_this_nvme(nvmename: &String) -> Result<(), CarbideClientError> {
                         // format can fail if there is a wrong params for namespace. We delete it anyway.
                         tracing::debug!(error = %e, "NVMe format error");
                     } else {
-                        return Err(e);
+                        // Fallback: zero-overwrite the namespace if secure-erase format is rejected.
+                        let Some(nsdev) = nvme_ns_block_device(nvmename, nsid) else {
+                            return Err(e);
+                        };
+                        tracing::warn!(device = %nsdev, error = %e, "NVMe format failed; falling back to zero overwrite");
+                        zero_overwrite(&nsdev).await.map_err(|fe| {
+                            CarbideClientError::GenericError(format!(
+                                "{e}; fallback overwrite failed: {fe}"
+                            ))
+                        })?;
                     }
                 }
             }
@@ -685,7 +696,7 @@ fn block_device_cleanup_skip_reason(devname: &str) -> Option<BlockDeviceCleanupS
 
 async fn clean_this_block_device(devpath: &str) -> Result<(), CarbideClientError> {
     let devname = devpath.trim_start_matches("/dev/");
-    if is_sata_device(devname) {
+    let result = if is_sata_device(devname) {
         tracing::info!(
             device = devpath,
             "Detected SATA device; using ATA Secure Erase",
@@ -697,7 +708,40 @@ async fn clean_this_block_device(devpath: &str) -> Result<(), CarbideClientError
             "Detected SAS/SCSI device; using SCSI Sanitize",
         );
         try_scsi_sanitize(devpath).await
+    };
+    if let Err(e) = result {
+        tracing::warn!(device = devpath, error = %e, "Secure erase failed; falling back to zero overwrite");
+        return zero_overwrite(devpath).await.map_err(|fe| {
+            CarbideClientError::GenericError(format!("{e}; fallback overwrite failed: {fe}"))
+        });
     }
+    Ok(())
+}
+
+/// Fallback when secure/crypto erase is unsupported: writes zeros over the whole device.
+async fn zero_overwrite(devpath: &str) -> Result<(), CarbideClientError> {
+    cmdrun::run_prog(BLKDISCARD_CLI_PROG, ["-f", "-z", devpath])
+        .await
+        .map(|_| ())
+}
+
+/// Block device (/dev/nvmeXnY) of namespace `nsid` on controller `nvmename`, found via sysfs.
+fn nvme_ns_block_device(nvmename: &str, nsid: &str) -> Option<String> {
+    let ctrl = nvmename.trim_start_matches("/dev/");
+    let nsid = u32::from_str_radix(nsid.trim_start_matches("0x"), 16).ok()?;
+    fs::read_dir(format!("/sys/class/nvme/{ctrl}"))
+        .ok()?
+        .flatten()
+        .find_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let caps = NVME_NS_DEV_RE.captures(&name)?;
+            let id: u32 = fs::read_to_string(entry.path().join("nsid"))
+                .ok()?
+                .trim()
+                .parse()
+                .ok()?;
+            (id == nsid).then(|| format!("/dev/nvme{}n{}", &caps[1], &caps[2]))
+        })
 }
 
 async fn all_hdd_cleanup() -> Result<(), CarbideClientError> {
