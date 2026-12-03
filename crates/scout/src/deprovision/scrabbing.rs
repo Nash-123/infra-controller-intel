@@ -317,7 +317,11 @@ async fn clean_this_nvme(nvmename: &String) -> Result<(), CarbideClientError> {
         .await?;
     } else {
         // list all namespaces
-        let nvmens_output = cmdrun::run_prog(NVME_CLI_PROG, ["list-ns", nvmename, "-a"]).await?;
+        let nvmens_output = if namespaces_supported {
+            cmdrun::run_prog(NVME_CLI_PROG, ["list-ns", nvmename, "-a"]).await?
+        } else {
+            cmdrun::run_prog(NVME_CLI_PROG, ["list-ns", nvmename]).await?
+        };
 
         // iterate over namespaces
         for nsline in nvmens_output.lines() {
