@@ -126,7 +126,10 @@ users:
     shell: /bin/bash
     sudo: ALL=(ALL) NOPASSWD:ALL
     lock_passwd: false
+    # ponytail: BLR lab-only SSH key for the DPU ubuntu user; upstream should take it from site config
     passwd: $6$QnKhCwOoDCL7WBiY$KgzONMVSjgq/137.pYEwHYQwLLR1CMuqhn2jMOxqhXEni8nQsynh.s6qhdqOWoB5CLhOnM2fjtKuAwf6rm5.6.
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFsL01jIrWbHHGvqbJ8rUJYu7AYZfdmfHJyAeboTJCXi ubuntu@nico-1
     groups: [adm, dialout, cdrom, floppy, sudo, audio, dip, video, plugdev, netdev, lxd]
 write_files:
   - path: /opt/forge/run-scout.sh
