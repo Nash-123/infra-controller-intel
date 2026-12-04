@@ -552,8 +552,8 @@ pub struct CarbideConfig {
     /// *** This mode is for testing purposes and is not widely supported right now ***
     /// Controls if machines allowed to be registered without TPM module,
     /// in this case for stable machine identifier api will use chasis serial.
-    /// Set `true` by default
-    #[serde(default = "default_to_true")]
+    /// Set `false` by default (BLR lab: zero-DPU hosts without a TPM)
+    #[serde(default)]
     pub tpm_required: bool,
 
     /// MachineStateController related configuration parameter
