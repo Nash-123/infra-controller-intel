@@ -134,16 +134,20 @@ users:
 write_files:
   # ponytail: BLR lab-only (FS S5850 has no BGP unnumbered/EVPN). Keeps the DPU's
   # uplink on a static /31 to the FS and leaks the NICo OOB range in and out of the
-  # tenant VRFs. Drop once the FS peers BGP with the DPU. Add a line per DPU.
+  # tenant VRFs. Drop once the FS peers BGP with the DPU. The per-DPU /31 comes from
+  # nico-1 (written by nico-day0.sh), so a new DPU needs no image rebuild.
   - path: /usr/local/sbin/p0-ip.sh
     permissions: '0755'
     content: |
       #!/bin/bash
-      # DPU hostname (from its OOB IP) -> its address on the FS /31
-      case "$(hostname -s)" in
-        10-2-0-140) P31=172.31.254.1; GW=172.31.254.0 ;;   # blr02, FS eth-0-49
-        *) exit 0 ;;
-      esac
+      # /etc/p0-ip.env: P31=<DPU side of the FS /31> GW=<FS side>, fetched once from nico-1.
+      # Named by the oob_net0 MAC (what the DPU BMC reports as oob0), e.g. 9c-63-c0-95-a7-b2.env
+      ENV=/etc/p0-ip.env; URL=http://10.2.0.101:8080/dpu/$(tr : - < /sys/class/net/oob_net0/address).env
+      until [ -s "$ENV" ]; do
+        ip vrf exec mgmt curl -sf "$URL" -o "$ENV.tmp" && grep -q '^P31=' "$ENV.tmp" && mv "$ENV.tmp" "$ENV" && break
+        logger "p0-ip: no uplink config at $URL yet"; sleep 30
+      done
+      . "$ENV"
       OOB=10.2.0.0/24
       while true; do
         ethtool p0 | grep -q 'Link detected: yes' || { ethtool -s p0 speed 100000 autoneg off; ethtool --set-fec p0 encoding rs; logger "p0-ip: forced p0 100G + RS FEC"; }
@@ -169,7 +173,8 @@ write_files:
       Description=Lab: keep the FS /31 and OOB route leaks on HBN p0_if
       [Service]
       ExecStart=/usr/local/sbin/p0-ip.sh
-      Restart=on-failure
+      Restart=always
+      RestartSec=10
       [Install]
       WantedBy=multi-user.target
   - path: /opt/forge/run-scout.sh
