@@ -5,6 +5,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+TimeoutStartSec=300
 EnvironmentFile=-/opt/forge/forge-scout.env
 ExecStartPre=/opt/forge/forge-scout-pre.sh 
 User=root
