@@ -2019,6 +2019,8 @@ pub fn is_bf3_dpu_part_number(part_number: &str) -> bool {
     // looks like Lenovo ThinkSystem SR675 V3s will report the part number of NVIDIA BlueField-3 VPI QSFP112 2P 200G PCIe Gen5 x16 as SN37B36732
     // https://windows-server.lenovo.com/repo/2024_05/html/SR675V3_7D9Q_7D9R-Windows_Server_2019.html
     ||  normalized_part_number == "sn37b36732"
+    // Dell reports its BlueField-3 B3140H DPU (PSID MT_0000001069) by Dell part number 0KK4NR
+    ||  normalized_part_number == "0kk4nr"
 }
 
 // returns true if the part number is for a Bluefield-3 SuperNIC
@@ -2440,6 +2442,12 @@ mod explored_mlx_device_tests {
         let json = serde_json::to_string(&absent).expect("serialize");
         let decoded: EndpointExplorationError = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(decoded, absent);
+    }
+
+    #[test]
+    fn dell_b3140h_part_number_is_a_bf3_dpu() {
+        assert!(is_bf3_dpu_part_number("0KK4NR"));
+        assert!(!is_bf3_supernic_part_number("0KK4NR"));
     }
 
     #[test]
