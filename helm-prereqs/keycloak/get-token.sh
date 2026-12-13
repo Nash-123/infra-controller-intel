@@ -32,7 +32,7 @@ CLIENT_SECRET="nico-local-secret"
 # This ensures JWT issuer matches the internal Keycloak URL.
 _cluster_curl() {
     kubectl run -i --rm --restart=Never --image=curlimages/curl "curl-$$" \
-        -n "${NS}" --quiet -- "$@" 2>/dev/null
+        -n "${NS}" --quiet -- "$@" </dev/null 2>/dev/null
 }
 
 CURL_DATA="grant_type=client_credentials&client_id=${CLIENT_ID}&client_secret=${CLIENT_SECRET}"
