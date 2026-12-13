@@ -4557,14 +4557,42 @@ fn is_bf4_dpu_report(report: &EndpointExplorationReport) -> bool {
 // which implies OOB = bmc - 1 = ...ea and a host-reservation gap of
 // (OOB - base) = 0x24 = 36, consistent with the manual's `BMC = OOB + 1`.
 //
-// The host-reservation gap is not published and could differ on other SKUs
-// (e.g. 1- vs 2-port); revisit if a card of a different SKU mis-derives.
-const BF3_ETH0_TO_BASE_MAC_OFFSET: u64 = 0x25; // measured: BlueField-3, see above
+// The host-reservation gap is not published and differs by SKU: a single-port
+// card reserves 16 fewer MACs. Measured on a single-port B3140H (board PSID
+// MT_0000001069):
+//   DPU BMC eth0                              : 9c:63:c0:95:a7:b3
+//   OOB (systems/oob0)                        : 9c:63:c0:95:a7:b2
+//   base (DPU_SYS_IMAGE 9c63:c003:0095:a79e)  : 9c:63:c0:95:a7:9e
+// so (OOB - base) = 0x14 and the offset is 0x15.
+const BF3_ETH0_TO_BASE_MAC_OFFSET: u64 = 0x25; // measured: dual-port BlueField-3, see above
+const BF3_SINGLE_PORT_ETH0_TO_BASE_MAC_OFFSET: u64 = 0x15; // measured: B3140H, see above
+
+/// Board PSIDs (FirmwareInventory DPU_BOARD) of single-port BlueField-3 cards.
+const BF3_SINGLE_PORT_BOARD_PSIDS: &[&str] = &["MT_0000001069"]; // B3140H
+
+/// The DPU board PSID from FirmwareInventory/DPU_BOARD, e.g. "MT_0000001069".
+fn dpu_board_psid(report: &EndpointExplorationReport) -> Option<&str> {
+    report
+        .service
+        .iter()
+        .find(|s| s.id == "FirmwareInventory")?
+        .inventories
+        .iter()
+        .find(|inv| inv.id == "DPU_BOARD")?
+        .version
+        .as_deref()
+}
 
 /// The per-platform offset to subtract from the BMC manager eth0 MAC to obtain
 /// the DPU PF0 base MAC, or `None` for platforms we can't classify (we never guess).
 fn bmc_eth0_to_base_mac_offset(report: &EndpointExplorationReport) -> Option<u64> {
     match report.identify_dpu()? {
+        DpuModel::BlueField3
+            if dpu_board_psid(report)
+                .is_some_and(|psid| BF3_SINGLE_PORT_BOARD_PSIDS.contains(&psid)) =>
+        {
+            Some(BF3_SINGLE_PORT_ETH0_TO_BASE_MAC_OFFSET)
+        }
         DpuModel::BlueField3 => Some(BF3_ETH0_TO_BASE_MAC_OFFSET),
         // BlueField-2 is not supported by the BMC eth0 offset fallback.
         DpuModel::BlueField2 | DpuModel::Unknown => None,
@@ -5680,6 +5708,24 @@ mod tests {
                 assert_eq!(bmc_eth0_to_base_mac_offset(&report), Some(0x25));
                 derive_base_mac_from_bmc_eth0(&report)
             },
+        );
+    }
+
+    #[test]
+    fn bmc_eth0_offset_uses_the_single_port_gap_for_a_b3140h() {
+        use model::site_explorer::{Inventory, Service};
+        let mut report = bf3_report_with_eth0(BF3_MODEL_VARIANTS[1], "9c:63:c0:95:a7:b3");
+        report.service = vec![Service {
+            id: "FirmwareInventory".to_string(),
+            inventories: vec![Inventory {
+                id: "DPU_BOARD".to_string(),
+                version: Some("MT_0000001069".to_string()),
+                ..Default::default()
+            }],
+        }];
+        assert_eq!(
+            derive_base_mac_from_bmc_eth0(&report),
+            Some("9c:63:c0:95:a7:9e".parse().unwrap())
         );
     }
 
